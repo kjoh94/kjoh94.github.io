@@ -174,9 +174,9 @@ AMD 스택에는 NVIDIA에 직접 대응하는 것이 없는 층이 하나 있�
 
 지도를 "정적인 층"으로만 보면 감이 덜 와요. 커널 하나가 실제로 이 층들을 어떻게 지나가는지 따라가 볼게요. AMD 경로가 공개돼 있으니 AMD로 봐요.
 
-![커널 launch 한 번의 여행](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig05.jpg)
+![커널 launch 한 번의 여행](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig03.jpg)
 
-**그림 5.** `torch.matmul` 하나가 GPU 레인에서 실행되기까지.
+**그림 3.** `torch.matmul` 하나가 GPU 레인에서 실행되기까지.
 
 1. **PyTorch**가 텐서 모양과 자료형을 보고 커널을 골라요(예: hipBLASLt의 GEMM 커널).
 2. 라이브러리는 **`hipLaunchKernel`**(또는 그에 해당하는 내부 호출)을 부르고, HIP runtime 구현은 ROCclr의 공통 코드로 넘어가요.
@@ -207,9 +207,9 @@ AMD 스택에는 NVIDIA에 직접 대응하는 것이 없는 층이 하나 있�
 
 NVIDIA와 AMD 문서를 오갈 때 제일 먼저 부딪히는 게 용어예요. 이 표를 매 편마다 펴 놓고 읽으면 돼요.
 
-![용어 대응](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig07.jpg)
+![용어 대응](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig05.jpg)
 
-**그림 7.** 매 편에서 쓰는 용어 대응표.
+**그림 5.** 매 편에서 쓰는 용어 대응표.
 
 | 개념 | NVIDIA | AMD (RDNA) | AMD (CDNA) |
 |---|---|---|---|
@@ -229,9 +229,9 @@ NVIDIA와 AMD 문서를 오갈 때 제일 먼저 부딪히는 게 용어예요. 
 
 ## 7. 18편 로드맵
 
-![시리즈 지도](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig03.jpg)
+![시리즈 지도](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig06.jpg)
 
-**그림 3.** 각 편이 지도의 어느 층을 맡는지. 아래에서 위로 쌓아 올리고, 17편에서 한 번에 관통해요.
+**그림 6.** 각 편이 지도의 어느 층을 맡는지. 아래에서 위로 쌓아 올리고, 17편에서 한 번에 관통해요.
 
 | 편 | 제목 | 한 줄 요약 | 층 |
 |---|---|---|---|
@@ -266,9 +266,9 @@ NVIDIA와 AMD 문서를 오갈 때 제일 먼저 부딪히는 게 용어예요. 
 
 마지막 17편의 예고편이에요. LLM이 토큰 하나를 만드는 decode 한 스텝은 이 지도의 거의 모든 칸을 지나가요.
 
-![decode 한 스텝](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig06.jpg)
+![decode 한 스텝](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig07.jpg)
 
-**그림 6.** decode 한 스텝에서 각 층이 하는 일과, 그걸 다루는 편.
+**그림 7.** decode 한 스텝에서 각 층이 하는 일과, 그걸 다루는 편.
 
 - **vLLM 스케줄러**가 이번 스텝에 계산할 요청들을 고르고 KV cache 블록을 배정해요(14·17편).
 - **PyTorch**는 모델의 forward를 실행하는데, decode는 매번 같은 모양이라 vLLM이 미리 **CUDA/HIP Graph**로 캡처해 둔 커널 묶음을 한 번에 재생해요. launch 비용을 줄이는 장치예요(10·17편).
