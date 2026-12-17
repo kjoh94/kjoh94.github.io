@@ -7,7 +7,7 @@ tags: [gpu, rocm, cuda, vllm, gpu-driver, gpu-architecture, 3brown, gpu-stack-se
 ---
 
 > **GPU HW→SW 스택 시리즈** · 0/17 · 이 글이 시리즈 지도이자 전체 목차예요.  
-> → 다음: 1. GPU 하드웨어의 뼈대: CPU와 무엇이 다른가 (준비 중)
+> → 다음: [1. GPU 하드웨어의 뼈대: CPU와 무엇이 다른가](/blog/2026/12/17/gpu-stack-01-hardware-skeleton/)
 
 > 이 글은 공개 자료(AMD ROCm·GPUOpen 문서, NVIDIA CUDA 문서, Linux 커널 문서, 각 오픈소스 저장소)만 사용했고, 어떤 회사의 공식 입장도 아닙니다.
 
@@ -488,4 +488,4 @@ CP와 큐, "context"라는 말은 원래 그래픽 파이프라인에서 왔어�
 ---
 
 > **GPU HW→SW 스택 시리즈** · 0/17 · 이 글이 시리즈 지도이자 전체 목차예요.  
-> → 다음: 1. GPU 하드웨어의 뼈대: CPU와 무엇이 다른가 (준비 중)
+> → 다음: [1. GPU 하드웨어의 뼈대: CPU와 무엇이 다른가](/blog/2026/12/17/gpu-stack-01-hardware-skeleton/)
