@@ -114,9 +114,9 @@ GPU에서 실제로 도는 코드는 이 층에 있어요. LLM에서 시간의 �
 
 NVIDIA에는 **API가 두 겹** 있다는 점도 기억해 두세요. 우리가 보통 쓰는 runtime API(`cuda*`) 밑에 driver API(`cu*`, `libcuda`)가 있고, runtime API는 처음 호출될 때 context를 알아서 만들어 주는 편의층이에요. 이 둘의 관계는 14편에서 자세히 봐요.
 
-### 2-5. ROCclr: AMD에만 있는 "공통 런타임"
+### 2-5. 참고: AMD 런타임 안의 공통 코드
 
-AMD 스택에는 NVIDIA에 직접 대응하는 것이 없는 층이 하나 있어요. **ROCclr**(ROCm Common Language Runtime)예요. AMD는 HIP과 OpenCL 두 언어 런타임을 제공하는데, 둘이 공통으로 쓰는 장치 관리·메모리·명령 제출 로직을 ROCclr에 모아 뒀어요. 소스로 보면 **CLR 저장소** 안에 `hipamd`(HIP 구현), `opencl`, `rocclr`이 함께 들어 있어요. 그래서 "HIP runtime → ROCclr"는 별개의 라이브러리 두 개라기보다, **HIP API 구현이 공통 런타임 코드를 부르는 구조**로 이해하면 정확해요.
+> AMD의 HIP runtime 안에는 HIP과 OpenCL이 함께 쓰는 공통 코드(**ROCclr**)가 있어요. 이 글에서는 별도 층으로 외우지 않아도 되고, 어디에 끼는지는 14편에서 정리해요.
 
 ### 2-6. 사용자 모드 드라이버: ROCr(HSA)와 libcuda
 
@@ -136,7 +136,7 @@ AMD 스택에는 NVIDIA에 직접 대응하는 것이 없는 층이 하나 있�
 
 ### 2-8. 하드웨어: CP에서 레인까지
 
-맨 아래는 실리콘이에요. CPU가 보낸 명령을 처음 받는 **Command Processor(CP)**, 커널을 workgroup 단위로 쪼개 나눠 주는 **ACE**(Asynchronous Compute Engine), 실제로 계산하는 **WGP/CU(AMD) · SM(NVIDIA)**, 그리고 L2 캐시와 HBM 메모리 컨트롤러. 5절에서 줌인해서 봐요.
+맨 아래는 실리콘이에요. CPU가 보낸 명령을 처음 받는 **명령 프런트엔드**(AMD의 CP, NVIDIA의 Host), 커널을 스레드 블록 단위로 쪼개 나눠 주는 분배 블록, 실제로 계산하는 **연산 유닛**(AMD의 WGP/CU, NVIDIA의 SM), 그리고 L2 캐시와 HBM 메모리 컨트롤러가 있어요. 5절에서 두 제조사를 나란히 줌인해서 봐요.
 
 ## 3. 두 스택은 어디서 갈라지나
 
@@ -144,7 +144,7 @@ AMD 스택에는 NVIDIA에 직접 대응하는 것이 없는 층이 하나 있�
 
 1. **위 두 층은 "같은 코드, 다른 빌드"예요.** vLLM과 PyTorch는 소스가 하나이고, 빌드할 때 CUDA 또는 ROCm을 고를 뿐이에요. 사용자 코드(`device="cuda"`)는 바꿀 필요가 없어요.
 2. **커널 라이브러리부터 "다른 코드"예요.** 같은 GEMM이라도 cuBLAS와 hipBLASLt는 완전히 다른 구현이고, 하드웨어 특성(warp 32 vs wave 64, Tensor Core vs MFMA 타일 크기)에 맞춰 따로 튜닝돼요. 성능 차이는 대부분 여기서 나요.
-3. **AMD는 층이 더 잘게 나뉘고 전부 보여요.** HIP → ROCclr → ROCr(HSA) → thunk → KFD/amdgpu. 각 층이 오픈소스라서 "launch 하나가 어떤 패킷이 되는지"를 소스와 로그로 따라갈 수 있어요. 이 시리즈가 하드웨어 동작을 설명할 때 AMD 경로를 기준으로 삼는 이유예요.
+3. **AMD는 층이 더 잘게 나뉘고 전부 보여요.** HIP → ROCclr → ROCr(HSA) → thunk → KFD/amdgpu. 각 층이 오픈소스라서 "launch 하나가 어떤 패킷이 되는지"를 소스와 로그로 따라갈 수 있어요. 다만 NVIDIA도 커널 모듈 소스와 아키텍처 백서가 공개되어 있어서, 이 시리즈는 두 제조사를 나란히 놓고 비교해요.
 4. **NVIDIA는 두 층으로 단단하게 묶여 있어요.** cudart → libcuda → nvidia.ko. 층 수는 적지만 중간(libcuda)이 비공개라, 내부는 공개 문서와 프로파일러로 관찰하는 수밖에 없어요.
 
 텍스트로 한 번 더 그리면 이래요.
@@ -172,36 +172,110 @@ AMD 스택에는 NVIDIA에 직접 대응하는 것이 없는 층이 하나 있�
 
 ## 4. 커널 launch 한 번의 여행
 
-지도를 "정적인 층"으로만 보면 감이 덜 와요. 커널 하나가 실제로 이 층들을 어떻게 지나가는지 따라가 볼게요. AMD 경로가 공개돼 있으니 AMD로 봐요.
+지도를 "정적인 층"으로만 보면 감이 덜 와요. 커널 하나가 실제로 이 층들을 어떻게 지나가는지 따라가 볼게요. 먼저 **제조사와 상관없이 같은 순서**를 잡고, 그다음 AMD와 NVIDIA가 그 순서를 각각 어떤 이름으로 구현했는지 나란히 볼게요.
 
-![커널 launch 한 번의 여행](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig03.jpg)
+![커널 launch 한 번의 여행: 공통 순서와 두 구현](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig03.jpg)
 
-**그림 3.** `torch.matmul` 하나가 GPU 레인에서 실행되기까지.
+**그림 3.** 위의 공통 순서 ①~⑥과, 그 아래 AMD·NVIDIA 구현. 점선 왼쪽(①~③)은 CPU의 사용자 공간, 오른쪽(④~⑥)은 GPU 안에서 일어나요.
 
-1. **PyTorch**가 텐서 모양과 자료형을 보고 커널을 골라요(예: hipBLASLt의 GEMM 커널).
-2. 라이브러리는 **`hipLaunchKernel`**(또는 그에 해당하는 내부 호출)을 부르고, HIP runtime 구현은 ROCclr의 공통 코드로 넘어가요.
-3. **ROCr**가 커널 주소, grid/workgroup 크기, 인자 버퍼 주소를 담은 **AQL 패킷(64바이트)**을 사용자 모드 큐에 써요. 이 큐는 GPU와 CPU가 같이 보는 메모리 위의 **링 버퍼**예요.
-4. 큐의 write 포인터를 올리고 **도어벨**(GPU의 특정 레지스터 주소)에 값을 써서 "새 일이 있다"고 알려요. 이 쓰기는 PCIe 너머 GPU 레지스터에 대한 메모리 쓰기(MMIO)일 뿐, **시스템 콜이 아니에요.**
-5. GPU의 **CP**가 패킷을 읽어 해석하고, **ACE**가 커널을 workgroup으로 쪼개 셰이더 엔진(SPI)에 보내요.
-6. workgroup이 **WGP/CU**에 배정되고, 그 안의 wave들이 **SIMD**의 슬롯에 올라 레인 32개(또는 64개)가 같은 명령을 실행해요.
-7. 커널이 끝나면 패킷에 지정된 **signal** 값이 바뀌고, 호스트는 그 값을 보고 완료를 알아요(12편).
+### 4-1. 공통 순서: 어느 GPU든 여섯 단계
 
-이 과정에서 **커널 드라이버는 등장하지 않아요.** KFD는 3단계의 큐를 "처음 만들 때"(ioctl) 등장하고, 큐를 하드웨어 슬롯에 올리고 내리는 일은 스케줄링 펌웨어와 함께 처리해요. NVIDIA도 공개된 범위에서 보면 사용자 공간에서 명령 버퍼를 채우고 GPU에 알리는 비슷한 구조이지만, `libcuda` 내부가 비공개라 이 시리즈에서는 AMD 경로로 자세히 봐요. 큐·링·도어벨은 10편, 패킷이 CP에 들어간 뒤의 일은 1편과 7편이 맡아요.
+1. **런타임 호출.** PyTorch가 텐서 모양과 자료형을 보고 커널을 고르고, 라이브러리가 런타임의 launch 함수(`cudaLaunchKernel` / `hipLaunchKernel`)를 불러요.
+2. **명령 버퍼에 기록.** 런타임(사용자 모드 드라이버)이 커널 주소, grid/block 크기, 인자 위치를 담은 **명령**을 CPU와 GPU가 함께 볼 수 있는 메모리 위의 **명령 버퍼(큐)**에 써요.
+3. **GPU에 알리기.** 명령 버퍼의 "여기까지 썼다"는 포인터를 올리고, **도어벨(doorbell)**이라 부르는 GPU 레지스터에 값을 써요. 이 쓰기는 PCIe 너머 GPU 레지스터에 대한 메모리 쓰기(MMIO)일 뿐, **시스템 콜이 아니에요.**
+4. **프런트엔드가 해석.** GPU 맨 앞의 명령 처리 블록(프런트엔드)이 명령 버퍼에서 명령을 읽어 해석해요.
+5. **연산 유닛에 배분.** 해석된 커널을 스레드 블록(workgroup) 단위로 쪼개 연산 유닛에 나눠 주고, 스레드 묶음(warp/wave)이 레인에서 같은 명령을 실행해요.
+6. **완료 신호.** 커널이 끝나면 GPU가 메모리의 특정 값을 바꾸고, 호스트나 다음 작업은 그 값을 보고 완료를 알아요(12편).
+
+이 과정에서 **커널 드라이버는 등장하지 않아요.** 커널 드라이버는 2단계의 명령 버퍼(채널·큐)와 메모리를 "처음 만들 때"(ioctl) 등장해요. 그래서 GPU는 커널 수백 개를 1초에 수만 번 받을 수 있어요.
+
+### 4-2. 두 구현을 나란히
+
+| 단계 | 공통 개념 | AMD (ROCm) | NVIDIA (CUDA) |
+|---|---|---|---|
+| ① | 런타임 호출 | `hipLaunchKernel` → HIP runtime | `cudaLaunchKernel` → CUDA runtime → CUDA driver |
+| ② | 명령 버퍼에 기록 | 사용자 모드 큐(링 버퍼)에 **AQL 패킷**(64바이트), ROCr가 기록 | **pushbuffer**에 명령(method)을 쓰고, **GPFIFO**에 그 위치·길이를 가리키는 항목을 기록 (채널 단위) |
+| ③ | GPU에 알리기 | write 포인터 갱신 + **도어벨** | **GP_PUT** 갱신 + **doorbell**에 채널별 토큰 쓰기 (Volta 이후) |
+| ④ | 프런트엔드 해석 | **CP**(Command Processor)가 패킷을 읽음 | **Host**(프런트엔드)가 채널에서 명령을 읽음 |
+| ⑤ | 연산 유닛 배분 | **ACE**가 workgroup으로 나눠 SPI → WGP/CU | compute 작업 분배 → GPC → TPC → SM |
+| ⑥ | 완료 신호 | **HSA signal** 값 변경 | **semaphore** release (메모리에 값 기록) |
+
+### 4-3. AMD 구현: 큐, AQL 패킷, CP
+
+AMD 쪽은 사용자 모드 스택이 오픈소스라 단계마다 누가 무엇을 하는지 소스로 확인할 수 있어요.
+
+1. 라이브러리가 `hipLaunchKernel`을 부르면 HIP runtime이 이를 받아요.
+2. **ROCr**가 커널 주소, grid/workgroup 크기, 인자 버퍼 주소를 담은 **AQL 패킷(64바이트)**을 사용자 모드 큐에 써요.
+3. 큐의 write 포인터를 올리고 **도어벨**에 값을 써요.
+4. GPU의 **CP**가 패킷을 읽어 해석하고, **ACE**가 커널을 workgroup으로 쪼개 셰이더 엔진(SPI)에 보내요.
+5. workgroup이 **WGP/CU**에 배정되고, 그 안의 wave들이 **SIMD** 슬롯에 올라 레인 32개(또는 64개)가 실행해요.
+6. 끝나면 패킷에 지정된 **signal** 값이 바뀌어요.
+
+큐를 하드웨어 슬롯에 올리고 내리는 일은 KFD와 스케줄링 펌웨어가 함께 처리하지만, 이것도 매 launch마다가 아니라 큐가 만들어지거나 교체될 때의 일이에요.
+
+### 4-4. NVIDIA 구현: 채널, pushbuffer, GPFIFO, doorbell
+
+NVIDIA 쪽은 사용자 모드 드라이버(`libcuda`)가 비공개라서, CUDA가 내부에서 정확히 어떤 순서로 쓰는지는 공개되어 있지 않아요. 대신 **GPU가 명령을 받는 하드웨어 인터페이스**는 공개 커널 모듈 소스(open-gpu-kernel-modules)와 공개 하드웨어 문서 헤더, 오픈소스 드라이버 nouveau의 문서로 확인할 수 있어요. 아래 이름들은 그 공개 자료에 나오는 것들이에요.
+
+- **채널(channel).** GPU에 명령을 보내는 단위예요. 커널 모듈 소스에서 채널은 `CHANNEL_GPFIFO` 클래스 객체로 만들어지고, 하나의 채널이 GPFIFO, pushbuffer, 제어 영역을 가져요. CUDA 스트림과 채널이 어떻게 대응하는지는 `libcuda` 내부라 공개 자료로는 확인할 수 없어요.
+- **pushbuffer.** nouveau 문서의 표현으로 "FIFO 엔진을 위한 명령이 저장되는 메모리 영역"이에요. 커널 launch라면 어떤 커널을 어떤 크기로 실행할지 같은 명령(method)이 여기에 들어가요.
+- **GPFIFO.** pushbuffer의 **위치와 길이를 가리키는 항목들의 목록**이에요. 공개 헤더(`clc36f.h`)를 보면 GPFIFO 항목 하나에 pushbuffer 주소(`GET`)와 길이(`LENGTH`)가 들어가요. 그래서 명령 자체는 pushbuffer에 한 번 써 두고, GPFIFO에는 "이 구간을 읽어라"라는 항목만 추가할 수 있어요.
+- **USERD와 GP_PUT.** 채널마다 GPU(또는 메모리)에 있는 사용자 제어 영역이 **USERD**예요. 여기에 GPFIFO의 쓰기 위치 **GP_PUT**과 읽기 위치 **GP_GET**이 있어요. 드라이버는 새 항목을 쓴 뒤 GP_PUT을 올려요.
+- **doorbell.** 공개 커널 모듈 소스(`nv_gpu_ops.c`)의 주석에 이렇게 적혀 있어요. "Volta 이후, 채널은 GP_PUT을 갱신한 뒤 GPU의 도어벨을 울려 작업을 제출할 수 있다. 도어벨은 클라이언트 주소 공간에 매핑된 레지스터이고, 각 채널은 채널별 토큰을 도어벨에 써서 작업을 시작시킨다." AMD의 도어벨과 역할이 같아요.
+- **Host(프런트엔드).** GPU 쪽에서 채널의 명령을 읽어 오는 블록이에요. nouveau 문서는 이 블록을 옛 이름인 PFIFO로 부르며 "메모리에서 명령을 읽어 PGRAPH 엔진에 전달하는 엔진"이라고 설명해요. 공개 커널 모듈 소스도 명령을 받아 다른 엔진에 넘기는 쪽을 host engine이라고 불러요.
+- **semaphore.** 채널 명령 중에는 메모리의 값을 기다리거나(`ACQUIRE`) 기록하는(`RELEASE`) semaphore 연산이 있어요(공개 헤더 `clc36f.h`). 커널이 끝났다는 신호나 스트림 사이의 순서는 이런 메모리 값으로 주고받아요. CUDA 이벤트나 `cudaStreamSynchronize`가 기다리는 대상이 바로 이런 완료 값이에요.
+
+정리하면 **이름은 다르지만 순서는 같아요.** AMD의 큐 ≈ NVIDIA의 채널, AQL 패킷 ≈ pushbuffer + GPFIFO 항목, 도어벨 ≈ doorbell, CP ≈ Host, HSA signal ≈ semaphore release. 큐·링·도어벨은 10편, 명령이 프런트엔드에 들어간 뒤의 일은 1편과 7편이 맡아요.
 
 > **왜 이게 LLM에서 중요하냐면**, decode 한 스텝에 커널이 수백 개 들어가거든요. launch 하나에 수 마이크로초씩만 들어도 모이면 milliseconds가 돼요. vLLM이 decode를 CUDA/HIP Graph로 캡처해 "한 번에 재생"하는 이유가 이거예요(17편).
 
 ## 5. 칩 안으로 줌인
 
-이제 맨 아래층을 확대해 볼게요. 1~4편에서 하나씩 자세히 다루지만, 이름과 포함 관계만 먼저 잡아 두면 이후 편이 훨씬 편해요.
+이제 맨 아래층을 확대해 볼게요. 1~4편에서 하나씩 자세히 다루지만, 이름과 포함 관계만 먼저 잡아 두면 이후 편이 훨씬 편해요. 여기서도 **공통 계층을 먼저** 보고, AMD와 NVIDIA의 이름을 나란히 놓을게요.
 
-![칩 → WGP → SIMD → wave → 레인](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig04.jpg)
+![줌인: 칩 → 연산 클러스터 → 연산 유닛 → SIMD·서브파티션 → 레인](/assets/img/posts/2026-12-17-gpu-stack-00-series-map/fig04.jpg)
 
-**그림 4.** RDNA 기준 이름으로 본 GPU 계층. 괄호는 NVIDIA에서 비슷한 위치에 있는 이름이에요.
+**그림 4.** 위는 제조사와 상관없이 같은 GPU 계층, 아래는 같은 계층을 AMD RDNA와 NVIDIA(Ampere/Hopper) 이름으로 대응시킨 것이에요.
 
-- **GPU 칩**: 맨 앞에 명령을 받는 **CP**와 커널을 나누는 **ACE**가 있고, 계산 블록이 **셰이더 엔진(SE) → 셰이더 어레이 → WGP** 계층으로 여러 개 배치돼요. 모두가 공유하는 **L2 캐시**와 **메모리 컨트롤러**(HBM 또는 GDDR)가 있어요. NVIDIA에서는 **GPC → TPC → SM** 계층이 비슷한 역할이에요.
-- **WGP(Work Group Processor) = CU 2개**: RDNA에서는 CU 두 개가 묶여 WGP 하나를 이루고, WGP 안의 CU 하나에 **SIMD32**가 2개씩 있어요. WGP가 공유하는 온칩 메모리 **LDS**(RDNA 기준 128 KB)가 NVIDIA의 **shared memory**에 해당해요. NVIDIA SM은 내부가 **서브파티션 4개**로 나뉘고, 각 서브파티션에 warp 스케줄러가 있어요. CDNA(데이터센터용)와 이전 GCN에는 WGP 개념이 없고 CU가 기본 단위예요.
-- **SIMD 하나에 wave 여러 개**: 한 SIMD에는 wave가 여러 개 동시에 "올라가" 있어요(RDNA2·3 기준 SIMD당 슬롯 16개). 각 wave의 PC와 레지스터가 칩 안에 따로 있어서, 메모리를 기다리는 wave 대신 준비된 wave를 **사이클마다 비용 없이** 골라 실행해요. 이게 GPU가 메모리 지연을 가리는 방법이에요(9편).
-- **wave = 레인 32개**: wave 안의 32개 레인은 같은 명령을 각자 다른 데이터로 실행해요. if문이 갈리면 **EXEC 마스크**로 일부 레인을 끄고 양쪽 경로를 차례로 돌아요(3편).
+### 5-1. 공통 계층
+
+요즘 GPU는 제조사와 상관없이 비슷한 포함 관계를 가져요.
+
+**칩 → 연산 클러스터 → 연산 유닛 → SIMD·서브파티션 → 스레드 묶음(warp/wave) → 레인**
+
+- **칩**: 맨 앞에 명령을 받는 **프런트엔드**가 있고, 연산 클러스터 여러 개, 모두가 공유하는 **L2 캐시**, **메모리 컨트롤러**(HBM 또는 GDDR)가 있어요.
+- **연산 클러스터**: 연산 유닛 여러 개를 묶은 단위예요.
+- **연산 유닛**: 스레드 블록(CUDA의 thread block, HIP의 workgroup) 하나가 통째로 배정되는 단위예요. 블록 안의 스레드끼리 쓰는 **온칩 공유 메모리**와 레지스터 파일이 여기 있어요.
+- **SIMD·서브파티션**: 연산 유닛 안은 다시 몇 개의 실행 단위로 나뉘고, 각 단위에 **스케줄러**, 레지스터, 연산 레인이 있어요.
+- **스레드 묶음과 레인**: 스케줄러는 스레드 32개(또는 64개)를 한 묶음으로 다루고, 묶음 안의 레인들은 같은 명령을 각자 다른 데이터로 실행해요.
+
+| 공통 계층 | AMD (RDNA) | AMD (CDNA) | NVIDIA (Ampere/Hopper) |
+|---|---|---|---|
+| 명령 프런트엔드 | CP, ACE | CP, ACE | Host |
+| 연산 클러스터 | 셰이더 엔진(SE) | 셰이더 엔진(SE) | GPC (GPU Processing Cluster) |
+| 연산 유닛 | WGP = CU 2개 | CU | SM (TPC 하나에 SM 2개) |
+| SIMD·서브파티션 | CU당 SIMD32 2개 | CU 안의 SIMD | SM당 서브파티션(processing block) 4개 |
+| 스레드 묶음 | wave32 기본, wave64 가능 | wave64 | warp 32 |
+| 온칩 공유 메모리 | LDS (WGP당 128 KB) | LDS | shared memory (L1과 통합) |
+
+### 5-2. AMD 구현: SE → WGP/CU → SIMD
+
+- **CP와 ACE**가 명령을 받고 커널을 workgroup으로 나눠요. 계산 블록은 **셰이더 엔진(SE) → 셰이더 어레이 → WGP** 계층으로 배치돼요.
+- **WGP(Work Group Processor) = CU 2개**: RDNA에서는 CU 두 개가 묶여 WGP 하나를 이루고, CU 하나에 **SIMD32**가 2개씩 있어요. WGP가 공유하는 **LDS**는 RDNA 기준 128 KB예요. CDNA(데이터센터용)와 이전 GCN에는 WGP 개념이 없고 CU가 기본 단위예요.
+- **SIMD 하나에 wave 여러 개**: 한 SIMD에는 wave가 여러 개 동시에 "올라가" 있어요(RDNA2·3 기준 SIMD당 슬롯 16개). 각 wave의 PC와 레지스터가 칩 안에 따로 있어서, 메모리를 기다리는 wave 대신 준비된 wave를 **사이클마다 비용 없이** 골라 실행해요(9편).
+- 분기: wave 안에서 if문이 갈리면 **EXEC 마스크**로 일부 레인을 끄고 양쪽 경로를 차례로 돌아요(3편).
+
+### 5-3. NVIDIA 구현: GPC → TPC → SM → 서브파티션 4개
+
+NVIDIA 구조는 아키텍처 백서와 튜닝 가이드에 공개된 숫자를 기준으로 볼게요.
+
+- **칩 구성**: Hopper 백서에 따르면 GH100(H100의 기반 칩)은 여러 개의 **GPC**, **TPC**, **SM**, L2 캐시, HBM3 메모리 컨트롤러로 이루어져요. 전체 칩은 GPC 8개, SM 144개이고, H100 SXM 제품은 그중 SM 132개를 써요. TPC 하나에 SM이 2개 들어가요. H100 SXM의 L2는 50 MB, HBM3 대역폭은 3 TB/s 이상(제품 사양 3.35 TB/s)이에요. 앞 세대인 A100(GA100)은 SM 108개, L2 40 MB였어요.
+- **SM 내부**: Ampere GA10x 백서는 SM이 **네 개의 processing block(또는 partition)**으로 나뉘고, 각 블록에 64 KB 레지스터 파일, L0 명령 캐시, **warp 스케줄러 하나**, 명령 분배 장치 하나, 연산 유닛들이 있다고 설명해요. 네 블록은 **L1 데이터 캐시/shared memory**를 함께 써요. 이 서브파티션이 AMD의 SIMD에 가장 가까운 단위예요.
+- **레지스터와 warp 수**: Ampere·Hopper 튜닝 가이드에 따르면 SM당 레지스터 파일은 **64K개의 32비트 레지스터**이고, SM당 동시에 올릴 수 있는 warp는 최대 **64개**(compute capability 8.0, 9.0)예요. 이것이 NVIDIA 쪽 occupancy의 기준이에요(8편).
+- **shared memory/L1**: CUDA 프로그래밍 가이드는 SM의 통합 데이터 캐시가 shared memory와 L1의 물리적 공간을 함께 제공하고, 둘의 비율을 실행 중에 조절할 수 있다고 설명해요. Hopper 튜닝 가이드 기준 H100(cc 9.0)의 SM당 shared memory는 최대 228 KB, Hopper 백서 기준 shared memory와 L1을 합친 용량은 256 KB예요.
+- **warp 전환**: NVIDIA CUDA 가이드도 각 warp의 실행 상태(PC, 레지스터)가 warp가 살아 있는 동안 칩 안에 유지되어 전환 비용이 없다고 설명해요. AMD의 wave 전환과 같은 원리예요(9편).
+
+두 구현을 겹쳐 보면, **연산 유닛(SM, WGP/CU) 안에 스케줄러가 붙은 실행 단위 여러 개가 있고, 각 실행 단위가 스레드 묶음 여러 개를 올려 두고 번갈아 실행한다**는 구조는 같아요. 다른 건 묶는 단위의 이름과 크기, 그리고 공유 메모리의 용량이에요.
 
 ## 6. 같은 개념, 다른 이름
 
@@ -221,6 +295,9 @@ NVIDIA와 AMD 문서를 오갈 때 제일 먼저 부딪히는 게 용어예요. 
 | 커널 언어 · 런타임 | CUDA · cudart | HIP · libamdhip64 | HIP · libamdhip64 |
 | 집단 통신 | NCCL | RCCL | RCCL |
 | 프로파일러 | Nsight Systems · Nsight Compute | rocprofv3 · ROCm Compute Profiler | 같음 |
+| 명령 프런트엔드 | Host | CP (+ ACE) | CP (+ ACE) |
+| 명령 버퍼 · 알림 | 채널 · pushbuffer · GPFIFO · doorbell | 사용자 모드 큐 · AQL 패킷 · 도어벨 | 같음 |
+| 완료 신호 | semaphore | HSA signal | HSA signal |
 
 두 가지 함정만 미리 짚을게요.
 
@@ -380,6 +457,14 @@ CP와 큐, "context"라는 말은 원래 그래픽 파이프라인에서 왔어�
 **그림 9.** 0편 정리.
 
 ## 참고 (공개 자료)
+
+- NVIDIA, open-gpu-kernel-modules — `src/nvidia/src/kernel/rmapi/nv_gpu_ops.c` (Volta 이후 doorbell·GP_PUT 주석), `src/common/sdk/nvidia/inc/class/clc36f.h` (GPFIFO 항목, semaphore 연산), `src/nvidia/src/kernel/gpu/fifo/usermode_api.c` (doorbell 매핑). <https://github.com/NVIDIA/open-gpu-kernel-modules>
+- nouveau, "NouveauTerms" (push buffer, PFIFO engine 정의). <https://nouveau.freedesktop.org/NouveauTerms.html>
+- NVIDIA, "NVIDIA Ampere GA102 GPU Architecture Whitepaper" (SM의 4개 processing block, 블록별 레지스터 파일·warp 스케줄러, L1/shared memory). <https://www.nvidia.com/content/dam/en-zz/Solutions/geforce/ampere/pdf/NVIDIA-ampere-GA102-GPU-Architecture-Whitepaper-V1.pdf>
+- NVIDIA Technical Blog, "NVIDIA Hopper Architecture In-Depth" (GH100의 GPC·TPC·SM, L2 50 MB, HBM3). <https://developer.nvidia.com/blog/nvidia-hopper-architecture-in-depth/>
+- NVIDIA Technical Blog, "NVIDIA Ampere Architecture In-Depth" (GA100 구성, L2 40 MB). <https://developer.nvidia.com/blog/nvidia-ampere-architecture-in-depth/>
+- NVIDIA, Hopper Tuning Guide · Ampere Tuning Guide (SM당 레지스터 64K, 최대 warp 64, H100 shared memory 228 KB). <https://docs.nvidia.com/cuda/hopper-tuning-guide/>, <https://docs.nvidia.com/cuda/ampere-tuning-guide/>
+- NVIDIA, CUDA Programming Guide — Programming Model (SM, GPC, 통합 데이터 캐시 = shared memory/L1). <https://docs.nvidia.com/cuda/cuda-programming-guide/01-introduction/programming-model.html>
 
 - AMD ROCm, HIP 문서 — "Hardware implementation" (CP = CPF + CPC, ACE, DMA, SE/WGP 계층). <https://rocm.docs.amd.com/projects/HIP/en/latest/understand/hardware_implementation.html>
 - AMD ROCm, HIP 문서 — "AMD compute language runtimes (CLR)" (hipamd · opencl · rocclr 구성). <https://rocm.docs.amd.com/projects/HIP/en/latest/understand/amd_clr.html>
